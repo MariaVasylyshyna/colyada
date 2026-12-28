@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Карта обходу</title>
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body, html { height: 100%; font-family: system-ui, -apple-system, sans-serif; }
+    #map { width: 100%; height: 100%; }
+
+    /* Верхня панель зі статистикою */
+    .top-bar {
+      position: fixed;
+      top: 10px; left: 50%; transform: translateX(-50%);
+      z-index: 1000;
+      background: rgba(255, 255, 255, 0.95);
+      padding: 8px 14px;
+      border-radius: 20px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.15);
+      font-size: 13px;
+      display: flex; gap: 12px; align-items: center;
+      white-space: nowrap;
+    }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+
+    /* Нижня панель керування (зручно під палець на телефоні) */
+    .controls {
+      position: fixed;
+      bottom: 16px; left: 50%; transform: translateX(-50%);
+      z-index: 1000;
+      background: rgba(255, 255, 255, 0.95);
+      padding: 10px;
+      border-radius: 16px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+      display: flex; gap: 8px; flex-wrap: nowrap;
+      max-width: 96vw; overflow-x: auto;
+    }
+    .btn {
+      border: 2px solid transparent;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px; font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      white-space: nowrap;
+      transition: transform 0.1s, opacity 0.2s;
+      opacity: 0.7;
+    }
+    .btn.active {
+      opacity: 1;
+      border-color: #111827;
+      transform: scale(1.04);
+    }
+    .btn-g1 { background: #2563eb; } /* Синій */
+    .btn-g2 { background: #16a34a; } /* Зелений */
+    .btn-g3 { background: #ea580c; } /* Помаранчевий */
+    .btn-erase { background: #6b7280; } /* Сірий - Гумка */
+    .btn-gps { background: #0f172a; opacity: 1; }
+  </style>
+</head>
+<body>
+
+  <div class="top-bar" id="stats">
+    <span><span class="dot" style="background:#2563eb"></span>Г1: <b id="c1">0</b></span>
+    <span><span class="dot" style="background:#16a34a"></span>Г2: <b id="c2">0</b></span>
+    <span><span class="dot" style="background:#ea580c"></span>Г3: <b id="c3">0</b></span>
+  </div>
+
+  <div id="map"></div>
+
+  <div class="controls">
+    <button class="btn btn-g1 active" data-mode="g1">Група 1</button>
+    <button class="btn btn-g2" data-mode="g2">Група 2</button>
+    <button class="btn btn-g3" data-mode="g3">Група 3</button>
+    <button class="btn btn-erase" data-mode="erase">Гумка</button>
+    <button class="btn btn-gps" id="gpsBtn">GPS</button>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // 1. Початкова точка [широта, довгота] і початковий зум (16 = видно вулиці й будинки)
+    // Зараз тут центр Тернополя — можна замінити на свої координати з Google Maps
+    const START_COORDS = [49.54298946516069, 25.56424779456382];
+    const START_ZOOM = 16;
+
+    const COLORS = { g1: '#2563eb', g2: '#16a34a', g3: '#ea580c' };
+    const NAMES  = { g1: 'Група 1', g2: 'Група 2', g3: 'Група 3' };
+
+    let currentMode = 'g1';
+    let marks = JSON.parse(localStorage.getItem('mapMarks') || '[]');
+    const markerLayers = new Map(); // id -> Leaflet marker
+
+    // Ініціалізація карти
+    const map = L.map('map').setView(START_COORDS, START_ZOOM);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 20,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    // Функція малювання однієї точки
+    function renderMark(mark) {
+      const circle = L.circleMarker([mark.lat, mark.lng], {
+        radius: 9,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: COLORS[mark.group],
+        fillOpacity: 0.85
+      }).addTo(map);
+
+      circle.bindPopup(`<b>${NAMES[mark.group]}</b><br><small>${mark.date}</small>`);
+
+      // Клік по точці: якщо активна "Гумка" — видаляємо
+      circle.on('click', (e) => {
+        if (currentMode === 'erase') {
+          L.DomEvent.stopPropagation(e);
+          map.removeLayer(circle);
+          markerLayers.delete(mark.id);
+          marks = marks.filter(m => m.id !== mark.id);
+          saveAndUpdateStats();
+        }
+      });
+
+      markerLayers.set(mark.id, circle);
+    }
+
+    function saveAndUpdateStats() {
+      localStorage.setItem('mapMarks', JSON.stringify(marks));
+      document.getElementById('c1').textContent = marks.filter(m => m.group === 'g1').length;
+      document.getElementById('c2').textContent = marks.filter(m => m.group === 'g2').length;
+      document.getElementById('c3').textContent = marks.filter(m => m.group === 'g3').length;
+    }
+
+    // Завантажуємо збережені точки при відкритті
+    marks.forEach(renderMark);
+    saveAndUpdateStats();
+
+    // Клік по карті — додаємо нову точку
+    map.on('click', (e) => {
+      if (currentMode === 'erase') return;
+
+      const now = new Date();
+      const dateStr = now.toLocaleDateString('uk-UA') + ' ' +
+                      now.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+
+      const newMark = {
+        id: Date.now().toString(),
+        lat: e.latlng.lat,
+        lng: e.latlng.lng,
+        group: currentMode,
+        date: dateStr
+      };
+
+      marks.push(newMark);
+      renderMark(newMark);
+      saveAndUpdateStats();
+    });
+
+    // Перемикання кнопок груп і гумки
+    document.querySelectorAll('.controls .btn[data-mode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.controls .btn[data-mode]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentMode = btn.dataset.mode;
+      });
+    });
+
+    // GPS — синій кружечок "Де я"
+    let userMarker, accuracyCircle;
+    document.getElementById('gpsBtn').addEventListener('click', () => {
+      map.locate({ setView: true, maxZoom: 18, watch: true, enableHighAccuracy: true });
+    });
+
+    map.on('locationfound', (e) => {
+      if (!userMarker) {
+        userMarker = L.circleMarker(e.latlng, {
+          radius: 7, color: '#fff', weight: 2, fillColor: '#0284c7', fillOpacity: 1
+        }).addTo(map).bindTooltip('Ви тут');
+        accuracyCircle = L.circle(e.latlng, e.accuracy, {
+          weight: 1, color: '#0284c7', fillOpacity: 0.1
+        }).addTo(map);
+      } else {
+        userMarker.setLatLng(e.latlng);
+        accuracyCircle.setLatLng(e.latlng).setRadius(e.accuracy);
+      }
+    });
+
+    map.on('locationerror', () => {
+      alert('Не вдалося отримати GPS. Перевір, чи дозволено доступ до геолокації в браузері.');
+    });
+  </script>
+</body>
+</html>
